@@ -1,0 +1,108 @@
+# WeChat Desktop Toolkit
+
+[English](README.en.md) ｜ 繁體中文
+
+在自己的 Windows 電腦上，直接讀**電腦版微信存在本機的資料**：查對話原文、搜訊息、看聯絡人和群組、語音轉逐字稿，也可以每天把對話增量匯出成 Markdown。
+
+全部只用 Python 和 Windows 內建功能，不需要登入任何服務，資料不離開你的電腦。
+
+> [!WARNING]
+> **非官方工具，與微信／騰訊無關。**
+> - 這種讀法（從微信程式記憶體取出金鑰、解開本機加密資料庫）**可能違反微信的使用條款**，最壞的情況是帳號被停用。請自行評估，風險自負。
+> - **只能用在你自己的帳號、你自己的電腦上。** 讀別人的對話可能觸法。
+> - 微信改版後可能失效（本工具在 4.2.1 版驗證）。
+
+## 功能
+
+| 功能 | 說明 |
+|---|---|
+| 查對話、搜訊息 | 用會話名稱列出對話、跨會話搜尋關鍵字 |
+| 聯絡人、群組 | 看聯絡人備註名、群組成員與群主 |
+| 語音轉逐字稿 | 微信語音是 SILK 格式，解碼後用 faster-whisper 轉台灣繁體逐字稿 |
+| 每天增量匯出 | 把對話匯出成 Markdown，只匯出上次之後的新訊息 |
+
+**拿不到的東西**：圖片無法通用離線解密（微信的設計限制，記錄在案）；影片和檔案只有在你電腦版點開、下載過的才找得到。
+
+## 運作原理（簡述）
+
+1. 電腦版微信把聊天紀錄存在本機的 **SQLCipher 加密資料庫**（一個對話一張表）。
+2. `setup.cmd` 讀一次微信程式的記憶體，取出資料庫金鑰，用 Windows DPAPI 加密後存在本專案資料夾的 `keys.dat`（只有你的 Windows 帳號解得開）。
+3. 之後讀資料庫都是**唯讀、自己 AES 解頁**，不會修改微信的任何檔案。
+4. 訊息內容用 zstandard 解壓；語音是 SILK，用 pilk 解成 PCM 再轉文字。
+
+## 需要什麼
+
+| 項目 | 說明 |
+|---|---|
+| Windows 10／11 | 裝好電腦版微信並登入 |
+| Python 3.11 以上 | 到 python.org 下載；安裝時勾「Add python.exe to PATH」 |
+| 必要套件 | `cryptography`、`zstandard`、`pywin32`（`setup.cmd` 會自動裝） |
+| （選用）語音轉文字 | `pip install pilk faster-whisper opencc-python-reimplemented`；有 NVIDIA 顯示卡會快很多 |
+
+## 第一次設定（只要做一次）
+
+1. 下載這個專案（Code → Download ZIP），解壓縮。
+2. 打開電腦版微信並登入。
+3. 雙擊 **`setup.cmd`**，看到「資料庫金鑰：…已存進 keys.dat」就成功。
+   - 換了微信帳號、或微信大改版後打不開時，再雙擊一次（金鑰變了會自動重找）。
+
+## 怎麼用
+
+在資料夾空白處按右鍵，選「在終端機中開啟」，再打下面的指令。
+
+### 查對話
+
+```
+python -I wechat_reader.py chats                       # 列出所有會話
+python -I wechat_reader.py rows <會話username>          # 讀某個會話
+python -I wechat_reader.py find "<關鍵字>"             # 跨會話搜尋
+python -I wechat_reader.py voice <會話username> <local_id>   # 單則語音轉文字
+```
+
+`chats` 會印出每個會話的 **username**（像 `wxid_xxx` 或 `xxx@chatroom`），後面的指令會用到。加 `--json` 可輸出 JSON。
+
+### 每天增量匯出
+
+```
+python -I wechat_sweep.py --out <輸出資料夾>
+```
+
+把每個會話匯出成一個 Markdown 檔，只加上次匯出之後的新訊息。想每天自動跑，用 Windows 工作排程器排 `pythonw -I wechat_sweep.py`。
+
+## 常見問題
+
+| 狀況 | 怎麼辦 |
+|---|---|
+| 找不到微信資料庫 | 微信沒裝或沒登入過；確認 `文件\xwechat_files` 存在 |
+| 金鑰取不到 | 微信要開著、登入狀態；再跑一次 `setup.cmd` |
+| 語音轉文字失敗 | 裝 `pilk faster-whisper opencc-python-reimplemented` |
+| 圖片拿不到 | 微信圖片無法通用離線解，這是已知限制 |
+
+## 測試過的環境
+
+- Windows 11、電腦版微信 4.2.1。
+- 微信改版（尤其大版本）後資料庫結構可能變，屆時需要更新。
+
+## 資料夾裡有什麼
+
+| 檔案 | 做什麼 |
+|---|---|
+| `setup.cmd` | 裝套件、取金鑰（只做一次） |
+| `wechat_reader.py` | 查對話、搜訊息、語音轉文字（主要入口） |
+| `wechat_sweep.py` | 每天增量匯出 |
+| `wechat_key.py`、`find_key_probe.py`、`find_image_key_probe.py` | 從記憶體取金鑰、DPAPI 保存 |
+| `wechat_db.py` | 解 SQLCipher 資料庫 |
+| `wechat_message.py`、`wechat_contact.py` | 解訊息、聯絡人與群組 |
+| `wechat_media.py` | 影片／檔案定位 |
+| `wechat_asr.py` | 微信語音（SILK）轉文字 |
+| `line_asr.py`、`asr_worker.py` | 通用語音轉文字（faster-whisper 包裝，與 LINE 版共用） |
+
+## 隱私
+
+- 不連網（語音轉文字第一次會下載模型，那是 faster-whisper 自己做的）。
+- 金鑰用 Windows DPAPI 加密存在本機的 `keys.dat`，已列入 `.gitignore`，不會被 commit。
+- 程式碼裡的註解是作者自用時留下的開發紀錄（繁體中文），保留著方便理解每個設計的原因。
+
+## 授權
+
+[MIT](LICENSE)

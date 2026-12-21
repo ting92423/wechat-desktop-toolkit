@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+# 你的資料、金鑰不要放進專案 / never commit your own data or keys
+keys.dat
+*.key
+*.dat
+*.sqlite
+*.db
+微信匯出/
+_probe_*
+.venv/

@@ -1,0 +1,8 @@
+# 資料庫解密、訊息內容解壓（必要）
+cryptography
+zstandard
+pywin32        # DPAPI 保存金鑰（沒有也能跑，只是金鑰不加密存檔）
+# 語音轉文字（選用；不需要語音可不裝）
+pilk
+faster-whisper
+opencc-python-reimplemented

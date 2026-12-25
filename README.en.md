@@ -23,7 +23,10 @@ Uses only Python and built-in Windows APIs. No login to any service; your data n
 
 **Not available**: images cannot be decrypted offline in general (a WeChat design limitation, documented); videos and files are only found if you opened/downloaded them in WeChat for PC.
 
-**Current limitation**: over time WeChat may split messages into several files (`message_0.db`, `message_1.db`, …). This toolkit only reads the first one. If it finds more, it warns you that results are incomplete, and the daily export also records it in `sweep-error.txt`.
+**Current limitations**:
+
+- **The latest messages may be missing.** While WeChat is running, new messages sit in a temporary file for a while before reaching the file this toolkit reads. You will see a notice with the time the data was last updated; to confirm what someone said last, check WeChat itself. The daily export picks these messages up later.
+- **Only the first message file is read.** Over time WeChat may split messages into several files (`message_0.db`, `message_1.db`, …). If the toolkit finds more, it warns you that results are incomplete, and the daily export also records it in `sweep-error.txt`.
 
 ## How it works (short version)
 

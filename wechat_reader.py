@@ -210,6 +210,10 @@ def open_default(account=None, data_dir=None):
         reader = WeChatReader(*databases, media)
         reader.account = account_dir.name
         reader.sole_account = len(accounts) == 1
+        if databases[0].may_be_behind:
+            reader.notices.append(
+                f"對話資料更新到 {_time(databases[0].data_time)[:16]}。"
+                "在那之後的訊息，微信可能還沒寫進資料檔，這裡會查不到，請以微信畫面為準。")
         unread = _unread_files(store / "message")
         reader.unread_media = [name for name in unread if name.startswith("media_")]
         messages = [name for name in unread if name.startswith("message_")]

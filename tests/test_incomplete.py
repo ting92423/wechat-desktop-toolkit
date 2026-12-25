@@ -2,12 +2,15 @@
 
 import contextlib
 import io
+import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 from tests import fakes
+import wechat_db
 import wechat_reader
 import wechat_sweep
 
@@ -33,6 +36,36 @@ class IncompleteTest(unittest.TestCase):
         out, err = self.cli("find", "沒有這個詞")
         self.assertIn("message_1.db", err)
         self.assertNotIn("message_1.db", out)
+
+    def test_reader_tells_how_fresh_the_data_is_while_wechat_is_open(self):
+        self.assertNotIn("更新到", self.cli("rows", fakes.FRIEND)[1])
+        (self.messages / "message_0.db-wal").write_bytes(b"x" * 32)
+        out, err = self.cli("rows", fakes.FRIEND)
+        self.assertIn(f"更新到 {datetime.fromtimestamp(fakes.T0):%Y-%m-%d %H:%M}", err)
+        self.assertNotIn("更新到", out)
+
+    def read_while_file_changes(self, times):
+        """每次讀完最後一頁前，模擬微信寫回主檔（大小不變、修改時間變）。"""
+        path = self.messages / "message_0.db"
+        last_page = path.stat().st_size // 4096
+        original, left = wechat_db._authenticate, [times]
+
+        def authenticate(page, number, mac_key):
+            original(page, number, mac_key)
+            if number == last_page and left[0]:
+                left[0] -= 1
+                os.utime(path, (fakes.T0 + 10 + left[0],) * 2)
+
+        with mock.patch.object(wechat_db, "_authenticate", authenticate), \
+                wechat_db.WeChatDB(path, fakes.KEY) as db:
+            return db.data_time
+
+    def test_file_changed_during_read_is_read_again(self):
+        self.assertEqual(self.read_while_file_changes(1), fakes.T0 + 10)
+
+    def test_file_that_keeps_changing_is_not_used(self):
+        with self.assertRaises(ValueError):
+            self.read_while_file_changes(99)
 
     def test_sweep_exports_what_it_can_but_reports_failure(self):
         (self.messages / "message_1.db").touch()

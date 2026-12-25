@@ -48,7 +48,17 @@ def _load_state(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+_VOICE_DAYS = 3  # 同一則語音最多試幾天（一天一次），之後不再重試
 _ACCOUNT = "__account__"  # 進度檔裡記「這是哪個微信帳號的進度」；聊天室識別碼不會長這樣
+
+
+def _today():
+    return f"{datetime.now():%Y-%m-%d}"
+
+
+def _entry(timestamp, sender, content):
+    when = datetime.fromtimestamp(timestamp)
+    return f"- {when:%Y-%m-%d %H:%M:%S} {_line(sender)}：{_line(content)}\n"
 
 
 class WeChatSweeper:
@@ -79,7 +89,58 @@ class WeChatSweeper:
             return
         self.out_dir, self.state_path, self.moved = own_dir, own_state, True
 
-    def _content(self, username, msg, voice):
+    def _transcribe(self, username, local_id):
+        if self._voice_stopped:
+            return {"error": self._voice_stopped}
+        try:
+            result = self.reader.transcribe_voice(username, local_id)
+        except Exception as exc:  # 一則壞掉的語音不能讓整批匯出停住
+            return {"error": type(exc).__name__}
+        if result.get("setup_error"):  # 缺套件或模型，後面每一則都會失敗，這次不再試
+            self._voice_stopped = result["error"]
+        return result
+
+    def _remember_voice(self, username, name, msg):
+        """記下沒轉成功的語音。進度照樣往前走，所以要靠這份清單下次補轉。"""
+        self._voices[f"{username}#{msg['local_id']}"] = {
+            "username": username, "name": name, "local_id": msg["local_id"], "time": msg["time"],
+            "sender": str(msg.get("sender_name") or msg.get("sender_id")),
+            "days": 0 if self._voice_stopped else 1,  # 環境沒裝好不算在天數裡
+            "tried": "" if self._voice_stopped else _today(),
+        }
+
+    def _retry_voices(self):
+        """補轉之前失敗的語音，成功就附加在檔案最後。回傳這次放棄幾則。"""
+        given_up = 0
+        for key, item in list(self._voices.items()):
+            if item["tried"] == _today():
+                continue
+            result = self._transcribe(item["username"], item["local_id"])
+            if self._voice_stopped:
+                break
+            if result.get("error"):
+                item.update(days=item["days"] + 1, tried=_today())
+                if item["days"] >= _VOICE_DAYS:
+                    del self._voices[key]
+                    given_up += 1
+            else:
+                text = (result.get("text") or "").strip()
+                if text:
+                    self._append(item["username"], item["name"], [
+                        _entry(item["time"], item["sender"], f"（補轉語音）{text}")])
+                del self._voices[key]
+            _save_state(self.voice_path, self._voices)
+        return given_up
+
+    def _append(self, username, name, lines):
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        path = self.out_dir / _filename(name, username)
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            if stream.tell() == 0:
+                stream.write(f"# {_line(name)}（{_line(username)}）\n\n")
+            stream.writelines(lines)
+
+    def _content(self, username, name, msg, voice):
         kind = msg["type"]
         if kind in ("text", "app"):
             return msg.get("text")
@@ -87,7 +148,9 @@ class WeChatSweeper:
             return msg.get("text") or "[系統訊息]"
         if kind == "voice":
             if voice:
-                result = self.reader.transcribe_voice(username, msg["local_id"])
+                result = self._transcribe(username, msg["local_id"])
+                if result.get("error"):
+                    self._remember_voice(username, name, msg)
                 if not result.get("error") and (result.get("text") or "").strip():
                     return result["text"]
                 if result.get("seconds") is not None:
@@ -109,7 +172,12 @@ class WeChatSweeper:
             cursor = newest
 
     def sweep(self, voice=False) -> dict:
-        """逐頁附加新訊息，回傳更新的聊天室數與訊息數。"""
+        """逐頁附加新訊息，回傳更新的聊天室數、訊息數，以及語音補轉的狀況。"""
+        self.voice_path = self.state_path.with_name(
+            f"{self.state_path.stem}_voice{self.state_path.suffix}")
+        self._voices = _load_state(self.voice_path)
+        self._voice_stopped = None
+        given_up = self._retry_voices() if voice else 0
         state = _load_state(self.state_path)
         if self.account:
             state[_ACCOUNT] = self.account
@@ -117,26 +185,23 @@ class WeChatSweeper:
         for chat in self.reader.chats():
             username = chat["username"]
             name = chat.get("display_name") or username
-            path = self.out_dir / _filename(name, username)
             start = state.get(username, 0)
             for newest, rows in self._pages(username, start):
                 lines = []
                 for msg in rows:
-                    when = datetime.fromtimestamp(msg["time"])
                     sender = msg.get("sender_name") or msg.get("sender_id")
-                    content = self._content(username, msg, voice)
-                    lines.append(f"- {when:%Y-%m-%d %H:%M:%S} {_line(sender)}：{_line(content)}\n")
-                self.out_dir.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8", newline="\n") as stream:
-                    if stream.tell() == 0:
-                        stream.write(f"# {_line(name)}（{_line(username)}）\n\n")
-                    stream.writelines(lines)
+                    lines.append(_entry(msg["time"], sender, self._content(username, name, msg, voice)))
+                self._append(username, name, lines)
+                if voice and self._voices:  # 要在進度往前之前存好，中斷時才不會漏掉
+                    _save_state(self.voice_path, self._voices)
                 state[username] = newest
                 _save_state(self.state_path, state)
                 written += len(rows)
             if state.get(username, 0) > start:
                 updated += 1
-        return {"chats_updated": updated, "messages_written": written}
+        return {"chats_updated": updated, "messages_written": written,
+                "voices_waiting": len(self._voices) if voice else 0,
+                "voices_given_up": given_up, "voice_problem": self._voice_stopped}
 
 
 def _safe_reason(exc):
@@ -200,7 +265,15 @@ def _run(argv):
             print(f"這個資料夾已有別的帳號（或分不出帳號）的匯出，這次改存到：{sweeper.out_dir}")
         stats = sweeper.sweep(voice=args.voice)
     print(f"更新 {stats['chats_updated']} 個聊天室，寫入 {stats['messages_written']} 則訊息。")
-    return [reader.incomplete] if reader.incomplete else []
+    problems = []
+    if stats["voices_waiting"]:
+        reason = stats["voice_problem"] or "這次沒轉成功"
+        problems.append(f"有 {stats['voices_waiting']} 則語音還沒轉成文字：{reason}。之後加 --voice 匯出時會自動再試。")
+    if stats["voices_given_up"]:
+        problems.append(f"有 {stats['voices_given_up']} 則語音試了 {_VOICE_DAYS} 天都轉不出來，不再重試。")
+    for problem in problems:
+        print(problem)
+    return ([reader.incomplete] if reader.incomplete else []) + problems
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@
 | Windows 10／11 | 裝好電腦版微信並登入 |
 | Python 3.11 以上 | 到 python.org 下載；安裝時勾「Add python.exe to PATH」 |
 | 必要套件 | `cryptography`、`zstandard`、`pywin32`（`setup.cmd` 會自動裝） |
-| （選用）語音轉文字 | `pip install pilk faster-whisper opencc-python-reimplemented`；有 NVIDIA 顯示卡會快很多 |
+| （選用）語音轉文字 | 要另外裝套件、下載模型，步驟見下方「語音轉文字」；有 NVIDIA 顯示卡會快很多 |
 
 ## 第一次設定（只要做一次）
 
@@ -67,6 +67,16 @@ python -I wechat_reader.py voice <會話username> <local_id>   # 單則語音轉
 
 `chats` 會印出每個會話的 **username**（像 `wxid_xxx` 或 `xxx@chatroom`），後面的指令會用到。加 `--json` 可輸出 JSON。
 
+### 語音轉文字（選用，先做一次準備）
+
+```
+python -m pip install pilk faster-whisper opencc-python-reimplemented
+python -I download_asr_model.py
+```
+
+第二行會連網下載辨識模型，檔案很大，只要做一次。之後轉文字都在你的電腦上離線進行。
+`voice` 要用的 `local_id`，用 `rows <會話username> --json` 查得到。
+
 ### 有兩個以上的微信帳號，或資料放在別的位置
 
 | 選項 | 用途 |
@@ -85,6 +95,8 @@ python -I wechat_sweep.py --out <輸出資料夾>
 
 把每個會話匯出成一個 Markdown 檔，只加上次匯出之後的新訊息。
 
+想把新訊息裡的語音也轉成文字，加上 `--voice`（較慢，要先做完上面「語音轉文字」的準備）。沒轉成功的語音會先寫成「[語音]」，下次加 `--voice` 匯出時自動再試，補好的文字會加在檔案最後，標明「補轉語音」。加 `--voice` 之前已經匯出的語音不會回頭補，要用 `voice` 指令逐則轉。
+
 想每天自動跑，先手動執行一次確認成功，再到 Windows「工作排程器」建立基本工作，動作選「啟動程式」，路徑都要寫完整：
 
 | 欄位 | 填什麼 |
@@ -100,7 +112,7 @@ python -I wechat_sweep.py --out <輸出資料夾>
 |---|---|
 | 找不到微信資料庫 | 微信沒裝或沒登入過；確認 `文件\xwechat_files` 存在，放在別的位置就加 `--data-dir` |
 | 金鑰取不到 | 微信要開著、登入狀態；再跑一次 `setup.cmd` |
-| 語音轉文字失敗 | 裝 `pilk faster-whisper opencc-python-reimplemented` |
+| 語音轉文字失敗 | 照「語音轉文字」裝好套件，並執行一次 `python -I download_asr_model.py` |
 | 每天匯出沒有新內容 | 看這個資料夾裡有沒有 `sweep-error.txt`，原因寫在裡面 |
 | 圖片拿不到 | 微信圖片無法通用離線解，這是已知限制 |
 
@@ -123,11 +135,12 @@ python -I wechat_sweep.py --out <輸出資料夾>
 | `wechat_media.py` | 影片／檔案定位 |
 | `wechat_asr.py` | 微信語音（SILK）轉文字 |
 | `line_asr.py`、`asr_worker.py` | 通用語音轉文字（faster-whisper 包裝，與 LINE 版共用） |
+| `download_asr_model.py` | 下載語音模型（只有這支會連網） |
 | `tests/` | 測試，只用假資料：`python -m unittest discover -s tests -t .` |
 
 ## 隱私
 
-- 不連網（語音轉文字第一次會下載模型，那是 faster-whisper 自己做的）。
+- 不連網。只有兩個由你自己執行的步驟會連網：安裝套件（`setup.cmd`、`pip install`），以及用 `download_asr_model.py` 下載語音模型。
 - 金鑰用 Windows DPAPI 加密存在本機的 `keys.dat`，已列入 `.gitignore`，不會被 commit。
 - 程式碼裡的註解是作者自用時留下的開發紀錄（繁體中文），保留著方便理解每個設計的原因。
 

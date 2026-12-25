@@ -42,7 +42,7 @@ Uses only Python and built-in Windows APIs. No login to any service; your data n
 | Windows 10 / 11 | WeChat for PC installed and logged in |
 | Python 3.11+ | From python.org; tick "Add python.exe to PATH" |
 | Required packages | `cryptography`, `zstandard`, `pywin32` (installed by `setup.cmd`) |
-| (Optional) speech-to-text | `pip install pilk faster-whisper opencc-python-reimplemented`; much faster with an NVIDIA GPU |
+| (Optional) speech-to-text | Needs extra packages and a model download, see "Speech-to-text" below; much faster with an NVIDIA GPU |
 
 ## First-time setup (once)
 
@@ -67,6 +67,16 @@ python -I wechat_reader.py voice <chat username> <local_id>   # transcribe one v
 
 `chats` prints each conversation's **username** (like `wxid_xxx` or `xxx@chatroom`), used by the other commands. Add `--json` for JSON output.
 
+### Speech-to-text (optional, prepare once)
+
+```
+python -m pip install pilk faster-whisper opencc-python-reimplemented
+python -I download_asr_model.py
+```
+
+The second line goes online to download the speech model. It is a large file and only needed once. After that, transcription runs offline on your computer.
+To find the `local_id` for `voice`, use `rows <chat username> --json`.
+
 ### More than one WeChat account, or data stored elsewhere
 
 | Option | Purpose |
@@ -85,6 +95,8 @@ python -I wechat_sweep.py --out <output folder>
 
 Exports each conversation to a Markdown file, appending only messages since the last export.
 
+Add `--voice` to also transcribe voice messages among the new ones (slower; do the "Speech-to-text" preparation above first). A voice message that fails is written as `[語音]` and retried automatically the next time you export with `--voice`; the recovered text is added at the end of the file, marked `補轉語音`. Voice messages exported before you started using `--voice` are not revisited; use the `voice` command for those.
+
 To run it daily, first run it once by hand to confirm it works. Then create a basic task in Windows Task Scheduler with the action "Start a program", using full paths:
 
 | Field | Value |
@@ -100,7 +112,7 @@ Scheduled runs have no window. If a run does not fully succeed, the reason is wr
 |---|---|
 | WeChat database not found | WeChat is not installed or never logged in; check `Documents\xwechat_files` exists, or pass `--data-dir` if it is elsewhere |
 | Key not found | WeChat must be open and logged in; run `setup.cmd` again |
-| Voice transcription fails | Install `pilk faster-whisper opencc-python-reimplemented` |
+| Voice transcription fails | Follow "Speech-to-text" to install the packages, and run `python -I download_asr_model.py` once |
 | Daily export adds nothing new | Check for `sweep-error.txt` in this folder; it contains the reason |
 | Images unavailable | WeChat images cannot be decrypted offline in general; known limitation |
 
@@ -123,11 +135,12 @@ Scheduled runs have no window. If a run does not fully succeed, the reason is wr
 | `wechat_media.py` | Locate videos / files |
 | `wechat_asr.py` | WeChat voice (SILK) transcription |
 | `line_asr.py`, `asr_worker.py` | Generic speech-to-text (faster-whisper wrapper, shared with the LINE toolkit) |
+| `download_asr_model.py` | Download the speech model (the only script that goes online) |
 | `tests/` | Tests, fake data only: `python -m unittest discover -s tests -t .` |
 
 ## Privacy
 
-- No network access (faster-whisper downloads its model on first use; that is faster-whisper's own behaviour).
+- No network access, except for two steps you run yourself: installing packages (`setup.cmd`, `pip install`) and downloading the speech model with `download_asr_model.py`.
 - The key is stored locally in `keys.dat`, encrypted with Windows DPAPI, and is git-ignored.
 - Code comments are the author's development notes in Traditional Chinese, kept because they explain why each design choice was made.
 

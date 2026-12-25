@@ -169,7 +169,11 @@ class WeChatReader:
         rows = self._db.query(f'SELECT server_id FROM "{table}" WHERE local_id = ?', (local_id,))
         if not rows:
             return {**blank, "error": "找不到該訊息"}
-        import wechat_asr
+        try:
+            import wechat_asr
+        except ImportError as exc:
+            return {**blank, "setup_error": True, "error": (
+                f"缺少語音套件 {exc.name}，請先執行：python -m pip install pilk faster-whisper opencc-python-reimplemented")}
         result = wechat_asr.transcribe_by_server_id(self._media, rows[0][0])
         if result.get("error") and self.unread_media:
             result["error"] += f"；語音也可能在 {'、'.join(self.unread_media)}，這個工具目前讀不到"

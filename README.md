@@ -78,7 +78,16 @@ python -I wechat_reader.py voice <會話username> <local_id>   # 單則語音轉
 python -I wechat_sweep.py --out <輸出資料夾>
 ```
 
-把每個會話匯出成一個 Markdown 檔，只加上次匯出之後的新訊息。想每天自動跑，用 Windows 工作排程器排 `pythonw -I wechat_sweep.py`。
+把每個會話匯出成一個 Markdown 檔，只加上次匯出之後的新訊息。
+
+想每天自動跑，先手動執行一次確認成功，再到 Windows「工作排程器」建立基本工作，動作選「啟動程式」，路徑都要寫完整：
+
+| 欄位 | 填什麼 |
+|---|---|
+| 程式或指令碼 | `pythonw.exe` 的完整路徑（在終端機打 `where.exe pythonw` 查） |
+| 新增引數 | `-I "<這個資料夾的完整路徑>\wechat_sweep.py" --out "<輸出資料夾的完整路徑>"` |
+
+排程在背景跑，沒有畫面。沒有完整成功時，原因會寫在這個資料夾的 `sweep-error.txt`；下次成功就會自動刪掉。
 
 ## 常見問題
 
@@ -87,6 +96,7 @@ python -I wechat_sweep.py --out <輸出資料夾>
 | 找不到微信資料庫 | 微信沒裝或沒登入過；確認 `文件\xwechat_files` 存在，放在別的位置就加 `--data-dir` |
 | 金鑰取不到 | 微信要開著、登入狀態；再跑一次 `setup.cmd` |
 | 語音轉文字失敗 | 裝 `pilk faster-whisper opencc-python-reimplemented` |
+| 每天匯出沒有新內容 | 看這個資料夾裡有沒有 `sweep-error.txt`，原因寫在裡面 |
 | 圖片拿不到 | 微信圖片無法通用離線解，這是已知限制 |
 
 ## 測試過的環境

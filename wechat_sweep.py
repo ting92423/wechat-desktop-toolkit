@@ -7,7 +7,17 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from tempfile import NamedTemporaryFile
+import traceback
+
+if __name__ == "__main__" and sys.flags.isolated:  # -I 不會自動加入程式所在的資料夾
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# 排程用 pythonw 跑時沒有畫面，沒匯出成功的原因寫在這裡；下次成功就刪掉。
+ERROR_FILE = Path(__file__).resolve().with_name("sweep-error.txt")
+# 這幾支程式丟出的訊息都是固定文字，可以寫進紀錄檔。
+_SAFE_SOURCES = {"wechat_db.py", "wechat_key.py", "wechat_reader.py", "wechat_sweep.py"}
 
 
 def _line(value):
@@ -94,7 +104,7 @@ class WeChatSweeper:
             # 只以最大編號推進，避免重複頁造成無限迴圈或重寫舊訊息。
             newest = max(row["local_id"] for row in rows)
             if newest <= cursor:
-                raise RuntimeError(f"聊天室 {username} 的分頁編號未前進")
+                raise RuntimeError("聊天室的分頁編號未前進")
             yield newest, [row for row in rows if row["local_id"] > cursor]
             cursor = newest
 
@@ -129,7 +139,46 @@ class WeChatSweeper:
         return {"chats_updated": updated, "messages_written": written}
 
 
-def main():
+def _safe_reason(exc):
+    """給紀錄檔用的原因。一般錯誤訊息可能帶路徑、檔名（含聊天室名稱）或帳號，只留種類和位置。"""
+    frames = traceback.extract_tb(exc.__traceback__)
+    source = Path(frames[-1].filename).name if frames else ""
+    where = f"（{source}:{frames[-1].lineno}）" if frames else ""
+    if getattr(exc, "log_text", None):
+        return exc.log_text
+    if isinstance(exc, ModuleNotFoundError):
+        return f"缺少套件或程式檔 {exc.name}，請重新執行 setup.cmd。"
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.strerror}{where}"
+    if source in _SAFE_SOURCES and type(exc) in (RuntimeError, ValueError, FileNotFoundError):
+        return str(exc)
+    return f"{type(exc).__name__}{where}"
+
+
+def _write_error(reason):
+    text = (f"{datetime.now():%Y-%m-%d %H:%M:%S} 匯出沒有完整成功\n{reason}\n"
+            "想看完整訊息，請在終端機手動執行一次同樣的匯出指令。\n")
+    try:
+        ERROR_FILE.write_text(text, encoding="utf-8")
+    except OSError:
+        pass  # 連紀錄都寫不進去時，仍以結束碼回報失敗
+
+
+def main(argv=None):
+    """執行一次匯出。失敗時除了結束碼，也把原因留在 ERROR_FILE。"""
+    try:
+        _run(argv)
+    except SystemExit as exc:
+        if exc.code:
+            _write_error("指令的參數不對，請對照說明檢查。")
+        raise
+    except Exception as exc:
+        _write_error(_safe_reason(exc))
+        sys.exit(f"匯出失敗：{exc}")
+    ERROR_FILE.unlink(missing_ok=True)
+
+
+def _run(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="./微信匯出", help="Markdown 輸出資料夾")
     parser.add_argument("--voice", action="store_true", help="語音轉文字（較慢）")
@@ -137,7 +186,7 @@ def main():
     from wechat_account import add_arguments
     from wechat_reader import open_default
     add_arguments(parser)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     with open_default(args.account, args.data_dir) as reader:
         for notice in reader.notices:
@@ -150,4 +199,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):  # pythonw 沒有這兩個
+        if stream is not None:
+            stream.reconfigure(encoding="utf-8")
     main()

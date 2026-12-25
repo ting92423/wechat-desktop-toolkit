@@ -78,7 +78,16 @@ When exporting, the output folder belongs to the first account exported; other a
 python -I wechat_sweep.py --out <output folder>
 ```
 
-Exports each conversation to a Markdown file, appending only messages since the last export. To run daily, schedule `pythonw -I wechat_sweep.py` with Windows Task Scheduler.
+Exports each conversation to a Markdown file, appending only messages since the last export.
+
+To run it daily, first run it once by hand to confirm it works. Then create a basic task in Windows Task Scheduler with the action "Start a program", using full paths:
+
+| Field | Value |
+|---|---|
+| Program/script | Full path of `pythonw.exe` (run `where.exe pythonw` to find it) |
+| Add arguments | `-I "<full path of this folder>\wechat_sweep.py" --out "<full path of the output folder>"` |
+
+Scheduled runs have no window. If a run does not fully succeed, the reason is written to `sweep-error.txt` in this folder; the next successful run removes it.
 
 ## Troubleshooting
 
@@ -87,6 +96,7 @@ Exports each conversation to a Markdown file, appending only messages since the 
 | WeChat database not found | WeChat is not installed or never logged in; check `Documents\xwechat_files` exists, or pass `--data-dir` if it is elsewhere |
 | Key not found | WeChat must be open and logged in; run `setup.cmd` again |
 | Voice transcription fails | Install `pilk faster-whisper opencc-python-reimplemented` |
+| Daily export adds nothing new | Check for `sweep-error.txt` in this folder; it contains the reason |
 | Images unavailable | WeChat images cannot be decrypted offline in general; known limitation |
 
 ## Tested on

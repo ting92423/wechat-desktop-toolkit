@@ -15,6 +15,7 @@ from pathlib import Path
 if __name__ == "__main__" and sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import wechat_account
 from wechat_contact import WeChatContacts
 from wechat_message import decode_message
 
@@ -37,6 +38,9 @@ class WeChatReader:
     """使用呼叫端提供的三份唯讀快照，連線由呼叫端管理。"""
 
     def __init__(self, message_db, contact_db, session_db, media_db=None):
+        self.account = None       # 帳號資料夾名稱，由 open_default 填
+        self.sole_account = True  # 這台電腦上只有這一個帳號
+        self.notices = []         # 該讓使用者知道的提醒，由命令列印到 stderr
         self._db = message_db
         self._media = media_db  # media_0.db，語音轉文字用；可為 None
         self._tables = set(message_db.tables())
@@ -167,31 +171,38 @@ class WeChatReader:
 
 
 @contextmanager
-def open_default():
+def open_default(account=None, data_dir=None):
     """以 with open_default() as reader 使用。金鑰由 wechat_key 自動取得
-    （優先用 DPAPI 存檔，失效才只讀記憶體重找），不需手動輸入。"""
+    （優先用 DPAPI 存檔，失效才只讀記憶體重找），不需手動輸入。
+    account：帳號資料夾名稱，不給就用最近使用的；data_dir：xwechat_files 的位置。"""
     from wechat_db import WeChatDB
     from wechat_key import get_db_key
 
-    root = Path.home() / "Documents" / "xwechat_files"
-    stores = [path for path in root.glob("*/db_storage") if path.is_dir()]
-    if len(stores) != 1:
-        raise RuntimeError("預設目錄必須恰有一個帳號，否則請自行傳入三個資料庫物件。")
+    account_dir, accounts = wechat_account.pick_account(data_dir, account)
+    store = account_dir / "db_storage"
 
     with ExitStack() as stack:
         databases = []
         for filename in ("message/message_0.db", "contact/contact.db", "session/session.db"):
-            path = stores[0] / filename
+            path = store / filename
             if not path.is_file():
                 raise FileNotFoundError(f"找不到 {filename}")
             key = get_db_key(str(path))  # 每個 db 一把，自動查存檔或只讀記憶體重掃
             databases.append(stack.enter_context(WeChatDB(path, key)))
         # media_0.db（語音資料）可選：有才開，供語音轉文字
-        media_path = stores[0] / "message" / "media_0.db"
+        media_path = store / "message" / "media_0.db"
         media = None
         if media_path.is_file():
             media = stack.enter_context(WeChatDB(media_path, get_db_key(str(media_path))))
-        yield WeChatReader(*databases, media)
+        reader = WeChatReader(*databases, media)
+        reader.account = account_dir.name
+        reader.sole_account = len(accounts) == 1
+        if account is None and len(accounts) > 1:
+            others = "、".join(path.name for path in accounts if path != account_dir)
+            reader.notices.append(
+                f"這台電腦有 {len(accounts)} 個微信帳號，這次讀的是最近使用的「{account_dir.name}」。"
+                f"要讀別的請加 --account：{others}")
+        yield reader
 
 
 def _time(value):
@@ -217,9 +228,13 @@ def main(argv=None):
     for command in (parser, chats, rows, find, voice):
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                              help="輸出 JSON，時間保留 Unix 秒數")
+    wechat_account.add_arguments(parser)
+    for command in (chats, rows, find, voice):  # 寫在子指令後面也可以；沒寫就不蓋掉前面的值
+        command.add_argument("--account", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        command.add_argument("--data-dir", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        with open_default() as reader:
+        with open_default(args.account, args.data_dir) as reader:
             if args.command == "chats":
                 data = reader.chats()
             elif args.command == "rows":
@@ -230,6 +245,8 @@ def main(argv=None):
                 data = reader.search(args.keyword, args.limit)
     except (OSError, EOFError, ValueError, RuntimeError, sqlite3.Error) as exc:
         parser.exit(1, f"無法讀取微信會話：{exc}\n")
+    for notice in reader.notices:  # 走 stderr，不混進 JSON 或匯出的文字
+        print(notice, file=sys.stderr)
 
     if getattr(args, "json", False):
         print(json.dumps(data, ensure_ascii=False))
@@ -256,4 +273,6 @@ if __name__ == "__main__":
     # Windows 重新導向輸出時可能沿用系統碼頁，讓 JSON 和純文字都使用 UTF-8。
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     main()

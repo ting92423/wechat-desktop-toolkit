@@ -34,12 +34,40 @@ def _save_state(path, state):
         Path(temp.name).unlink(missing_ok=True)
 
 
+def _load_state(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+_ACCOUNT = "__account__"  # 進度檔裡記「這是哪個微信帳號的進度」；聊天室識別碼不會長這樣
+
+
 class WeChatSweeper:
     def __init__(self, reader, out_dir, state_path=None):
         self.reader = reader
         self.out_dir = Path(out_dir)
         self.state_path = (Path(state_path) if state_path is not None
                            else self.out_dir / ".sweep_state.json")
+        self.account = getattr(reader, "account", None)
+        self.moved = False  # 改放帳號子資料夾時為 True
+        if self.account:
+            self._separate_account(custom_state=state_path is not None)
+
+    def _separate_account(self, custom_state):
+        """訊息編號每個帳號各自從頭算，共用進度會漏掉訊息，所以第二個帳號改放自己的子資料夾。"""
+        own_dir = self.out_dir / self.account
+        own_state = (self.state_path.with_name(
+            f"{self.state_path.stem}-{self.account}{self.state_path.suffix}")
+            if custom_state else own_dir / ".sweep_state.json")
+        if self.state_path.exists():
+            owner = _load_state(self.state_path).get(_ACCOUNT)
+            if owner == self.account:
+                return
+            # 舊版進度檔沒記帳號。只有一個帳號時就是它的，否則無法確定，寧可另外從頭匯出。
+            if owner is None and self.reader.sole_account and not own_state.exists():
+                return
+        elif not own_state.exists():
+            return
+        self.out_dir, self.state_path, self.moved = own_dir, own_state, True
 
     def _content(self, username, msg, voice):
         kind = msg["type"]
@@ -72,9 +100,9 @@ class WeChatSweeper:
 
     def sweep(self, voice=False) -> dict:
         """逐頁附加新訊息，回傳更新的聊天室數與訊息數。"""
-        state = {}
-        if self.state_path.exists():
-            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        state = _load_state(self.state_path)
+        if self.account:
+            state[_ACCOUNT] = self.account
         updated = written = 0
         for chat in self.reader.chats():
             username = chat["username"]
@@ -106,11 +134,18 @@ def main():
     parser.add_argument("--out", default="./微信匯出", help="Markdown 輸出資料夾")
     parser.add_argument("--voice", action="store_true", help="語音轉文字（較慢）")
     parser.add_argument("--state", help="指定 JSON 進度檔")
-    args = parser.parse_args()
+    from wechat_account import add_arguments
     from wechat_reader import open_default
+    add_arguments(parser)
+    args = parser.parse_args()
 
-    with open_default() as reader:
-        stats = WeChatSweeper(reader, args.out, args.state).sweep(voice=args.voice)
+    with open_default(args.account, args.data_dir) as reader:
+        for notice in reader.notices:
+            print(notice)
+        sweeper = WeChatSweeper(reader, args.out, args.state)
+        if sweeper.moved:
+            print(f"這個資料夾已有別的帳號（或分不出帳號）的匯出，這次改存到：{sweeper.out_dir}")
+        stats = sweeper.sweep(voice=args.voice)
     print(f"更新 {stats['chats_updated']} 個聊天室，寫入 {stats['messages_written']} 則訊息。")
 
 

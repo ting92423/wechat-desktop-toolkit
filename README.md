@@ -45,6 +45,7 @@
 2. 打開電腦版微信並登入。
 3. 雙擊 **`setup.cmd`**，看到「資料庫金鑰：…已存進 keys.dat」就成功。
    - 換了微信帳號、或微信大改版後打不開時，再雙擊一次（金鑰變了會自動重找）。
+   - 微信資料不在「文件」裡時，在終端機打 `.\setup.cmd --data-dir "<xwechat_files 的完整路徑>"`。
 
 ## 怎麼用
 
@@ -61,6 +62,16 @@ python -I wechat_reader.py voice <會話username> <local_id>   # 單則語音轉
 
 `chats` 會印出每個會話的 **username**（像 `wxid_xxx` 或 `xxx@chatroom`），後面的指令會用到。加 `--json` 可輸出 JSON。
 
+### 有兩個以上的微信帳號，或資料放在別的位置
+
+| 選項 | 用途 |
+|---|---|
+| `--account <帳號資料夾名稱>` | 指定要讀哪個帳號。不加就讀最近使用的，並列出其他帳號的名稱 |
+| `--data-dir "<路徑>"` | 微信資料不在 `文件\xwechat_files` 時，指到 `xwechat_files` 資料夾 |
+
+查對話和匯出都可以加。每個帳號第一次讀之前，要先登入那個帳號跑一次 `setup.cmd`。
+匯出時，輸出資料夾歸第一個匯出的帳號，其他帳號會放進以帳號命名的子資料夾，進度分開記。
+
 ### 每天增量匯出
 
 ```
@@ -73,7 +84,7 @@ python -I wechat_sweep.py --out <輸出資料夾>
 
 | 狀況 | 怎麼辦 |
 |---|---|
-| 找不到微信資料庫 | 微信沒裝或沒登入過；確認 `文件\xwechat_files` 存在 |
+| 找不到微信資料庫 | 微信沒裝或沒登入過；確認 `文件\xwechat_files` 存在，放在別的位置就加 `--data-dir` |
 | 金鑰取不到 | 微信要開著、登入狀態；再跑一次 `setup.cmd` |
 | 語音轉文字失敗 | 裝 `pilk faster-whisper opencc-python-reimplemented` |
 | 圖片拿不到 | 微信圖片無法通用離線解，這是已知限制 |
@@ -90,12 +101,14 @@ python -I wechat_sweep.py --out <輸出資料夾>
 | `setup.cmd` | 裝套件、取金鑰（只做一次） |
 | `wechat_reader.py` | 查對話、搜訊息、語音轉文字（主要入口） |
 | `wechat_sweep.py` | 每天增量匯出 |
+| `wechat_account.py` | 找出帳號資料夾、決定讀哪一個 |
 | `wechat_key.py`、`find_key_probe.py`、`find_image_key_probe.py` | 從記憶體取金鑰、DPAPI 保存 |
 | `wechat_db.py` | 解 SQLCipher 資料庫 |
 | `wechat_message.py`、`wechat_contact.py` | 解訊息、聯絡人與群組 |
 | `wechat_media.py` | 影片／檔案定位 |
 | `wechat_asr.py` | 微信語音（SILK）轉文字 |
 | `line_asr.py`、`asr_worker.py` | 通用語音轉文字（faster-whisper 包裝，與 LINE 版共用） |
+| `tests/` | 測試，只用假資料：`python -m unittest discover -s tests -t .` |
 
 ## 隱私
 

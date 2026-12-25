@@ -14,7 +14,7 @@ if errorlevel 1 (
 )
 cd /d "%~dp0"
 python -m pip install cryptography zstandard pywin32
-python wechat_key.py
+python wechat_key.py %*
 echo.
 echo If you see "資料庫金鑰：...已存進 keys.dat" it worked. / 看到金鑰已存就成功。
 pause

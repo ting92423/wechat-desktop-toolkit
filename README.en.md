@@ -45,6 +45,7 @@ Uses only Python and built-in Windows APIs. No login to any service; your data n
 2. Open WeChat for PC and log in.
 3. Double-click **`setup.cmd`**. The key line about `keys.dat` means it worked.
    - Run it again after switching WeChat accounts, or if it stops working after a big WeChat update (the key is re-found automatically).
+   - If WeChat data is not under Documents, run `.\setup.cmd --data-dir "<full path of xwechat_files>"` in a terminal.
 
 ## Usage
 
@@ -61,6 +62,16 @@ python -I wechat_reader.py voice <chat username> <local_id>   # transcribe one v
 
 `chats` prints each conversation's **username** (like `wxid_xxx` or `xxx@chatroom`), used by the other commands. Add `--json` for JSON output.
 
+### More than one WeChat account, or data stored elsewhere
+
+| Option | Purpose |
+|---|---|
+| `--account <account folder name>` | Which account to read. Defaults to the most recently used one and lists the others |
+| `--data-dir "<path>"` | Path of the `xwechat_files` folder when it is not under `Documents` |
+
+Both work for reading and exporting. Before reading an account for the first time, log in to it and run `setup.cmd` once.
+When exporting, the output folder belongs to the first account exported; other accounts go into a subfolder named after the account, with separate progress.
+
 ### Daily incremental export
 
 ```
@@ -73,7 +84,7 @@ Exports each conversation to a Markdown file, appending only messages since the 
 
 | Situation | What to do |
 |---|---|
-| WeChat database not found | WeChat is not installed or never logged in; check `Documents\xwechat_files` exists |
+| WeChat database not found | WeChat is not installed or never logged in; check `Documents\xwechat_files` exists, or pass `--data-dir` if it is elsewhere |
 | Key not found | WeChat must be open and logged in; run `setup.cmd` again |
 | Voice transcription fails | Install `pilk faster-whisper opencc-python-reimplemented` |
 | Images unavailable | WeChat images cannot be decrypted offline in general; known limitation |
@@ -90,12 +101,14 @@ Exports each conversation to a Markdown file, appending only messages since the 
 | `setup.cmd` | Install packages, extract the key (once) |
 | `wechat_reader.py` | Search chats, dump messages, transcribe voice (main entry) |
 | `wechat_sweep.py` | Daily incremental export |
+| `wechat_account.py` | Find account folders and choose one |
 | `wechat_key.py`, `find_key_probe.py`, `find_image_key_probe.py` | Extract the key from memory, DPAPI storage |
 | `wechat_db.py` | SQLCipher database decryption |
 | `wechat_message.py`, `wechat_contact.py` | Decode messages, contacts and groups |
 | `wechat_media.py` | Locate videos / files |
 | `wechat_asr.py` | WeChat voice (SILK) transcription |
 | `line_asr.py`, `asr_worker.py` | Generic speech-to-text (faster-whisper wrapper, shared with the LINE toolkit) |
+| `tests/` | Tests, fake data only: `python -m unittest discover -s tests -t .` |
 
 ## Privacy
 

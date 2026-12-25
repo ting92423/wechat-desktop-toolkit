@@ -115,24 +115,26 @@ def load_keys() -> tuple[dict, bytes]:
 _NO_IMG = b"\x00" * 16  # keys.dat 裡的佔位：代表圖片金鑰還沒拿到
 
 
-def _any_db_path():
-    """找一個 db_storage 內、已加密（salt 非全 0）的主資料庫完整路徑，用來驗證金鑰。
-    不能隨便抓整個 xwechat_files 下第一個 .db：key_info.db 等不屬這個金鑰體系。"""
-    import find_key_probe as fk
-    for root, _d, files in os.walk(fk.WECHAT_DOCS):
-        if os.sep + "db_storage" not in root:
+def _any_db_path(account_dir):
+    """在這個帳號的 db_storage 內找一個已加密（salt 非全 0）的主資料庫完整路徑，用來驗證金鑰。
+    優先用對話資料庫，跟查詢時讀的是同一個；不能抓 db_storage 以外的 .db，那些不屬這個金鑰體系。"""
+    storage = Path(account_dir) / "db_storage"
+    for path in [storage / "message" / "message_0.db", *sorted(storage.rglob("*.db"))]:
+        try:
+            with path.open("rb") as f:
+                salt = f.read(16)
+        except OSError:
             continue
-        for name in files:
-            if not name.endswith(".db"):
-                continue
-            p = os.path.join(root, name)
-            try:
-                with open(p, "rb") as f:
-                    salt = f.read(16)
-            except OSError:
-                continue
-            if len(salt) == 16 and salt != b"\x00" * 16:
-                return p
+        if len(salt) == 16 and salt != b"\x00" * 16:
+            return str(path)
+    return None
+
+
+def _account_dir_of(path):
+    """由資料庫路徑往上找帳號資料夾（db_storage 的上一層）；不在標準位置就回 None。"""
+    for parent in Path(path).resolve().parents:
+        if parent.name == "db_storage":
+            return parent.parent
     return None
 
 
@@ -158,13 +160,14 @@ def _find_img_key(h, samples):
     return None
 
 
-def find_keys():
+def find_keys(account_dir=None):
     """只讀微信記憶體拿「所有」資料庫的金鑰，回傳 (keymap:{salt_hex:enc_key}, img_key:16|None)。
 
     微信 4.2 每個資料庫各一把獨立金鑰（實測 20 個 db 共 20 把），所以回傳完整對照，
     由 get_db_key 依目標 db 的 salt 取用。沿用第 0 步驗過的原型：資料庫金鑰用
     find_key_probe（方法 D），圖片金鑰用 find_image_key_probe 的縮圖樣本驗證。
     全程只讀記憶體，不注入、不改微信。微信要開著並登入。
+    account_dir：只找這個帳號的資料庫；同時留著別的帳號時，沒登入的那些本來就找不到金鑰。
     """
     sys.path.insert(0, str(_KEY_FILE.parent))
     import find_key_probe as fk
@@ -173,7 +176,7 @@ def find_keys():
     pids = fk.wechat_pids()
     if not pids:
         raise RuntimeError("微信（Weixin.exe）沒在執行，無法取得金鑰；請開啟並登入微信後重試。")
-    dbs = fk.find_dbs()
+    dbs = fk.find_dbs(account_dir)
     if not dbs:
         raise RuntimeError("找不到微信資料庫（db_storage 下沒有 .db）。")
     want = {salt.hex() for (_n, salt, _p) in dbs}
@@ -190,7 +193,7 @@ def find_keys():
     fk.verify_enc_key = cap
     img_key = None
     try:
-        samples = fik.collect_samples()
+        samples = fik.collect_samples(base=account_dir)
         for pid in pids:
             h = fk.open_proc(pid)
             if not h:
@@ -207,7 +210,8 @@ def find_keys():
         fk.verify_enc_key = orig
 
     if not keymap:
-        raise RuntimeError("只讀記憶體沒找到任何資料庫金鑰（微信可能剛開、金鑰還沒載入，稍候重試）。")
+        raise RuntimeError("只讀記憶體沒找到任何資料庫金鑰（微信可能剛開、金鑰還沒載入，"
+                           "或現在登入的是別的帳號；請確認後稍候重試）。")
     return keymap, img_key
 
 
@@ -221,49 +225,64 @@ def get_db_key(path) -> bytes:
     先查存檔並 HMAC 驗；查不到或驗不過（金鑰已變）就只讀記憶體重掃並更新 keys.dat。"""
     from wechat_db import verify_first_page
     salt_hex = _salt_of(path)
+    saved = {}
     try:
-        keymap, _img = load_keys()
-        enc = keymap.get(salt_hex)
+        saved, _img = load_keys()
+        enc = saved.get(salt_hex)
         if enc:
             verify_first_page(path, enc)
             return enc
     except Exception:
         pass
-    keymap, img_key = find_keys()
+    keymap, img_key = find_keys(_account_dir_of(path))
     enc = keymap.get(salt_hex)
     if not enc:
-        raise RuntimeError("記憶體裡沒有這個資料庫的金鑰（可能尚未載入，稍候重試）。")
+        raise RuntimeError("記憶體裡沒有這個資料庫的金鑰（可能尚未載入，或現在登入的是別的帳號；請確認後稍候重試）。")
     verify_first_page(path, enc)  # 新找的一定要驗過才存
-    store_keys(keymap, img_key if img_key else _NO_IMG)
+    # 保留已存的其他金鑰：另一個帳號沒登入時，記憶體裡找不回它的金鑰。
+    store_keys({**saved, **keymap}, img_key if img_key else _NO_IMG)
     return enc
 
 
-def get_img_key() -> bytes:
+def get_img_key(account_dir=None) -> bytes:
     """優先用存好的；沒有就只讀記憶體重找（圖片金鑰可能要微信正在顯示圖片才載入記憶體）。"""
+    saved = {}
     try:
-        _km, img = load_keys()
+        saved, img = load_keys()
         if img != _NO_IMG:
             return img
     except Exception:
         pass
-    keymap, img_key = find_keys()
+    keymap, img_key = find_keys(account_dir)
     if not img_key:
         raise RuntimeError("沒拿到圖片金鑰；請在微信裡點開一張圖片讓它載入記憶體後重試。")
-    store_keys(keymap, img_key)
+    store_keys({**saved, **keymap}, img_key)
     return img_key
 
 
 if __name__ == "__main__":
     # 隔離模式不會自動加入腳本所在目錄。
     sys.path.insert(0, str(_KEY_FILE.parent))
+    import argparse
+    import wechat_account
+    parser = argparse.ArgumentParser(description="取得微信資料庫金鑰並加密存進 keys.dat。")
+    parser.add_argument("database", nargs="?", help="指定要驗證的資料庫檔（通常不用給）")
+    wechat_account.add_arguments(parser)
+    args = parser.parse_args()
     try:
-        target = sys.argv[1] if len(sys.argv) == 2 else _any_db_path()
+        if args.database:
+            target, account_dir = args.database, _account_dir_of(args.database)
+        else:
+            account_dir, accounts = wechat_account.pick_account(args.data_dir, args.account)
+            if len(accounts) > 1:
+                print(f"這台電腦有 {len(accounts)} 個微信帳號，這次設定的是「{account_dir.name}」。")
+            target = _any_db_path(account_dir)
         if not target:
             sys.exit("找不到可驗證的微信資料庫。")
         get_db_key(target)  # 有就驗、沒有或失效就只讀記憶體重找並存
         print("資料庫金鑰：取得並通過第一頁 HMAC 驗證，已存進 keys.dat（DPAPI 加密）。")
         try:
-            get_img_key()
+            get_img_key(account_dir)
             print("圖片金鑰：取得並已存。")
         except Exception as e:
             print(f"圖片金鑰：尚未取得（{e}）")

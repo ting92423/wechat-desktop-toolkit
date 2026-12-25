@@ -39,12 +39,14 @@ WECHAT_DOCS = os.path.join(os.path.expanduser("~"), "Documents", "xwechat_files"
 # ---- 讀資料庫第一頁（只複製前 64KB 的一小段，不讀對話）----------------------
 
 
-def find_dbs():
-    """回傳 [(顯示名, salt_bytes, page1_bytes), ...]，只讀每個 .db 的前 64KB。"""
+def find_dbs(base=None):
+    """回傳 [(顯示名, salt_bytes, page1_bytes), ...]，只讀每個 .db 的前 64KB。
+    base：只找這個資料夾底下（例如單一帳號），不給就找預設位置的全部帳號。"""
     out = []
-    if not os.path.isdir(WECHAT_DOCS):
+    base = os.fspath(base or WECHAT_DOCS)
+    if not os.path.isdir(base):
         return out
-    for root, _dirs, files in os.walk(WECHAT_DOCS):
+    for root, _dirs, files in os.walk(base):
         if os.sep + "db_storage" not in root:
             continue
         for fn in files:

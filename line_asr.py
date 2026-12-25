@@ -16,7 +16,7 @@
 做法：
   - 真正轉文字的是同資料夾的 asr_worker.py，用裝了 faster-whisper 的 Python 跑（預設就是執行這支程式的 Python），
     優先權設「低於標準」，老闆在用電腦時不會卡。環境變數 LINE_ASR_PYTHON 可換別的 Python。
-  - 模型只載入一次；GPU 失敗改 CPU；記憶體不夠降級模型。只用本機已下載的模型，不下載。
+  - 模型只載入一次；GPU 失敗改 CPU；記憶體不夠降級模型。只用本機已下載的模型，不下載（要先執行一次 download_asr_model.py）。
   - worker 會印進度（載入模型、第幾個檔、轉到第幾秒）；完全沒輸出超過 IDLE_TIMEOUT 秒就當卡住、停掉。
     呼叫端結束（例如被排程砍掉）時 worker 自己跟著結束，不留在背景佔顯示卡。
   - 優先權「低於標準」：別的程式吃滿 CPU 時會分不到 CPU、慢很多（12/15 實測 3.65 秒的音檔轉了 49 秒），看進度就知道它還在跑。
@@ -118,6 +118,8 @@ def _finish(res, item):
         res[k] = item.get(k)
     if item.get("error"):
         res["error"] = str(item["error"])
+        if item.get("setup_error"):  # 缺套件或缺模型，不是這個音檔的問題；呼叫端不該算成一次失敗
+            res["setup_error"] = True
         return
     text = to_tw(item.get("text") or "")
     segs = [dict(s, text=to_tw(s.get("text") or "")) for s in item.get("segments") or [] if isinstance(s, dict)]

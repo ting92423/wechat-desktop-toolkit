@@ -49,9 +49,9 @@ def aes_ecb_block(key, block16):
     return d.update(block16) + d.finalize()
 
 
-def collect_samples(limit=8):
-    """回傳 [(名稱, 第一個AES區塊的16bytes密文), ...]，只取 _t 縮圖。"""
-    base = os.path.join(os.path.expanduser("~"), "Documents", "xwechat_files")
+def collect_samples(limit=8, base=None):
+    """回傳 [(名稱, 第一個AES區塊的16bytes密文), ...]，只取 _t 縮圖。base 同 find_key_probe.find_dbs。"""
+    base = os.fspath(base or fk.WECHAT_DOCS)
     out = []
     for root, _d, files in os.walk(base):
         for fn in files:

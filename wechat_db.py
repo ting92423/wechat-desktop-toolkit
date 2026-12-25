@@ -13,6 +13,11 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 _PAGE = 4096
 _RESERVE = 80
 _HEADER = b"SQLite format 3\0"
+_ATTEMPTS = 3
+
+
+class _ChangedWhileReading(ValueError):
+    pass
 
 
 def _read_page(source):
@@ -67,14 +72,23 @@ def _decrypt_snapshot(path, db_key):
                 decoder.update(page[start:-_RESERVE]) + decoder.finalize()
             )
         after = os.fstat(source.fileno())
-        if before.st_size != after.st_size:
-            raise ValueError("讀取期間資料庫大小改變，請重試。")
+        # 大小沒變也可能剛好被寫回新內容，那樣會讀到新舊混在一起的頁，所以連修改時間一起比。
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise _ChangedWhileReading("讀取期間微信剛好更新了資料庫，請重試。")
     if data[16:18] != _PAGE.to_bytes(2, "big") or data[20] != _RESERVE:
         raise ValueError("不支援此資料庫的頁面格式。")
     # deserialize 無法開啟 WAL 模式。只在記憶體副本調整讀寫格式版本。
     if data[18:20] == b"\x02\x02":
         data[18:20] = b"\x01\x01"
-    return data
+    return data, before.st_mtime
+
+
+def _has_wal(path):
+    """旁邊有非空的 -wal：可能有還沒併回主檔的最新變更。"""
+    try:
+        return path.with_name(path.name + "-wal").stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _authorize(action, arg1, arg2, database, trigger):
@@ -93,7 +107,16 @@ class WeChatDB:
     def __init__(self, path, db_key):
         # 逐頁驗證與解密，讓 SQLite 在記憶體內重用快照，免寫明文暫存檔。
         # deserialize 會複製一份資料，載入時需預留約兩倍檔案大小的記憶體。
-        snapshot = _decrypt_snapshot(Path(path), db_key)
+        # data_time：主檔最後更新的時間；may_be_behind：更新的訊息可能還沒寫進主檔。
+        path = Path(path)
+        for attempt in range(1, _ATTEMPTS + 1):
+            try:
+                snapshot, self.data_time = _decrypt_snapshot(path, db_key)
+                break
+            except _ChangedWhileReading:
+                if attempt == _ATTEMPTS:
+                    raise
+        self.may_be_behind = _has_wal(path)
         self._conn = sqlite3.connect(":memory:")
         try:
             self._conn.deserialize(snapshot)

@@ -9,7 +9,8 @@ stdout：每轉完一個檔就印一行 JSON：id、path、text、language、dur
         text 是模型原文（可能是簡體）；轉台灣繁體由 line_asr.py 做。
 stderr：進度（載入模型、第幾個檔、轉到第幾秒；不印逐字稿內容），line_asr.py 靠它判斷「還活著」。
 結束碼：0 正常（個別檔案失敗看那一行的 error）；2 stdin 不是 JSON 清單；
-        3 這個 Python 沒有 faster_whisper；4 所有模型／裝置都載入失敗（這兩種也會先每檔印一行 error）；
+        3 這個 Python 沒有 faster_whisper；4 所有模型／裝置都載入失敗（這兩種也會先每檔印一行 error，
+          並附 setup_error=true：是環境還沒裝好，不是那個音檔的問題）；
         5 叫我的程式（--parent-pid）已經結束（例如被排程砍掉），我也跟著停，不留在背景佔顯示卡。
 
 行為（照 12/15 原型實測的做法）：
@@ -18,6 +19,7 @@ stderr：進度（載入模型、第幾個檔、轉到第幾秒；不印逐字�
   * large-v3-turbo、int8、beam 5、language=zh（英文照樣輸出英文）、繁中 initial_prompt、
     vad_filter（只送有人聲的部分）、condition_on_previous_text=False（避免一句錯一路錯）。
   * 完全離線：只用本機已下載的模型（local_files_only＋HF_HUB_OFFLINE），不下載。
+    模型要先由使用者執行 download_asr_model.py 下載一次。
   * 別的程式庫若往 stdout 印東西，一律改送 stderr，stdout 只留一行一筆的 JSON。
 """
 import argparse
@@ -34,6 +36,7 @@ MODEL_IDS = {
     "medium": "medium",
     "small": "small",
 }
+DEFAULT_MODEL = "large-v3-turbo"
 ALIASES = {"turbo": "large-v3-turbo"}
 # 粗估需要的顯示卡記憶體（MiB，int8，含執行時暫存）
 VRAM_NEED = {"large-v3-turbo": 1500, "medium": 1500, "small": 600}
@@ -161,6 +164,11 @@ def join_segments(texts, language):
     return re.sub(r"(?<=[A-Za-z][.?!,])(?=[A-Za-z])", " ", text)  # 英文句子黏在一起時補空白
 
 
+def is_missing_model(exc):
+    """本機沒有這個模型（huggingface_hub 在離線時丟的錯）。用名稱比對，不多匯入一個套件。"""
+    return any(cls.__name__ == "LocalEntryNotFoundError" for cls in type(exc).__mro__)
+
+
 def is_resource_error(msg):
     low = msg.lower()
     return "memory" in low or "alloc" in low
@@ -212,6 +220,9 @@ class Engine:
                     else:
                         break  # 其他錯誤（例如 GPU 不能用）→ 換下一個裝置
         self.m = None
+        if is_missing_model(last):
+            option = "" if n == DEFAULT_MODEL else f" --model {n}"
+            raise RuntimeError(f"還沒下載語音模型 {n}，請先執行一次：python -I download_asr_model.py{option}")
         raise RuntimeError(f"所有模型／裝置都載入失敗：{type(last).__name__}: {last}")
 
     def fallback(self):
@@ -281,7 +292,7 @@ def main():
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     out = protocol_stream()
     ap = argparse.ArgumentParser(description="語音轉文字工作程式（給 line_asr.py 叫）")
-    ap.add_argument("--model", default="large-v3-turbo", choices=sorted(MODEL_IDS) + sorted(ALIASES))
+    ap.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(MODEL_IDS) + sorted(ALIASES))
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--threads", type=int, default=8, help="CPU 執行緒（只影響 CPU 模式）")
     ap.add_argument("--beam", type=int, default=5)
@@ -301,7 +312,7 @@ def main():
     def fail_all(msg, code):
         log(msg)
         for job in jobs:
-            emit(out, job, error=msg, priority_class=prio)
+            emit(out, job, error=msg, setup_error=True, priority_class=prio)
         return code
 
     os.environ["HF_HUB_OFFLINE"] = "1"  # 不准下載模型

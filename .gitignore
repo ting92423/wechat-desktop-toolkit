@@ -7,6 +7,6 @@ keys.dat
 *.sqlite
 *.db
 微信匯出/
-sweep-error.txt
+sweep-error*.txt
 _probe_*
 .venv/

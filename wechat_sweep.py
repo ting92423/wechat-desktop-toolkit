@@ -14,7 +14,8 @@ import traceback
 if __name__ == "__main__" and sys.flags.isolated:  # -I 不會自動加入程式所在的資料夾
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# 排程用 pythonw 跑時沒有畫面，沒匯出成功的原因寫在這裡；下次成功就刪掉。
+# 排程用 pythonw 跑時沒有畫面，沒匯出成功的原因寫成紀錄檔。每個工作各有一份（見 _error_file），
+# 成功時只刪自己的；這個檔名本身只用在參數看不懂、還分不出是哪個工作的時候。
 ERROR_FILE = Path(__file__).resolve().with_name("sweep-error.txt")
 # 這幾支程式丟出的訊息都是固定文字，可以寫進紀錄檔。
 _SAFE_SOURCES = {"wechat_db.py", "wechat_key.py", "wechat_reader.py", "wechat_sweep.py"}
@@ -220,42 +221,61 @@ def _safe_reason(exc):
     return f"{type(exc).__name__}{where}"
 
 
-def _write_error(reason):
+def _error_file(args):
+    """同一組參數固定用同一個紀錄檔。檔名只放短代碼，不露出帳號或路徑。"""
+    job = dict(vars(args))
+    for name in ("out", "state", "data_dir"):  # 相對路徑和完整路徑算同一個工作
+        if job[name]:
+            job[name] = os.path.normcase(os.path.abspath(job[name]))
+    code = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()[:8]
+    return ERROR_FILE.with_name(f"{ERROR_FILE.stem}-{code}{ERROR_FILE.suffix}")
+
+
+def _write_error(path, reason):
     text = (f"{datetime.now():%Y-%m-%d %H:%M:%S} 匯出沒有完整成功\n{reason}\n"
             "想看完整訊息，請在終端機手動執行一次同樣的匯出指令。\n")
+    if path == ERROR_FILE:
+        text += "這個檔不會自動刪除，處理好之後請自己刪掉。\n"
     try:
-        ERROR_FILE.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
     except OSError:
-        pass  # 連紀錄都寫不進去時，仍以結束碼回報失敗
+        return  # 連紀錄都寫不進去時，仍以結束碼回報失敗
+    print(f"原因記在 {path.name}")
 
 
 def main(argv=None):
-    """執行一次匯出。失敗時除了結束碼，也把原因留在 ERROR_FILE。"""
+    """執行一次匯出。失敗時除了結束碼，也把原因留在這個工作的紀錄檔。"""
+    error_file = ERROR_FILE
     try:
-        problems = _run(argv)
+        args = _parse(argv)
+        error_file = _error_file(args)
+        problems = _run(args)
     except SystemExit as exc:
         if exc.code:
-            _write_error("指令的參數不對，請對照說明檢查。")
+            _write_error(error_file, "指令的參數不對，請對照說明檢查。")
         raise
     except Exception as exc:
-        _write_error(_safe_reason(exc))
+        _write_error(error_file, _safe_reason(exc))
         sys.exit(f"匯出失敗：{exc}")
     if problems:  # 能匯出的都匯出了，但仍有缺漏，不能當成正常完成
-        _write_error("\n".join(problems))
+        _write_error(error_file, "\n".join(problems))
         sys.exit(1)
-    ERROR_FILE.unlink(missing_ok=True)
+    error_file.unlink(missing_ok=True)
 
 
-def _run(argv):
-    """匯出一次，回傳還有哪些缺漏（不含私人資料）；沒有就是空清單。"""
+def _parse(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="./微信匯出", help="Markdown 輸出資料夾")
     parser.add_argument("--voice", action="store_true", help="語音轉文字（較慢）")
     parser.add_argument("--state", help="指定 JSON 進度檔")
     from wechat_account import add_arguments
-    from wechat_reader import open_default
     add_arguments(parser)
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def _run(args):
+    """匯出一次，回傳還有哪些缺漏（不含私人資料）；沒有就是空清單。"""
+    from wechat_reader import open_default
 
     with open_default(args.account, args.data_dir) as reader:
         for notice in reader.notices:

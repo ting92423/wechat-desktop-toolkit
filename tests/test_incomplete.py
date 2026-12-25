@@ -71,10 +71,12 @@ class IncompleteTest(unittest.TestCase):
         (self.messages / "message_1.db").touch()
         error_file, out = self.temp / "sweep-error.txt", self.temp / "out"
         with fakes.fake_keys(), mock.patch.object(wechat_sweep, "ERROR_FILE", error_file), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stopped:
             wechat_sweep.main(["--data-dir", str(self.data), "--out", str(out)])
         self.assertEqual(stopped.exception.code, 1)
-        self.assertIn("message_1.db", error_file.read_text(encoding="utf-8"))
+        (log,) = self.temp.glob("sweep-error-*.txt")
+        self.assertIn(log.name, printed.getvalue())
+        self.assertIn("message_1.db", log.read_text(encoding="utf-8"))
         self.assertIn("哈囉", "".join(p.read_text(encoding="utf-8") for p in out.glob("*.md")))
 
 

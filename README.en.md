@@ -26,7 +26,7 @@ Uses only Python and built-in Windows APIs. No login to any service; your data n
 **Current limitations**:
 
 - **The latest messages may be missing.** While WeChat is running, new messages sit in a temporary file for a while before reaching the file this toolkit reads. You will see a notice with the time the data was last updated; to confirm what someone said last, check WeChat itself. The daily export picks these messages up later.
-- **Only the first message file is read.** Over time WeChat may split messages into several files (`message_0.db`, `message_1.db`, …). If the toolkit finds more, it warns you that results are incomplete, and the daily export also records it in `sweep-error.txt`.
+- **Only the first message file is read.** Over time WeChat may split messages into several files (`message_0.db`, `message_1.db`, …). If the toolkit finds more, it warns you that results are incomplete, and the daily export also records it in its error log (see "Daily incremental export").
 
 ## How it works (short version)
 
@@ -104,7 +104,7 @@ To run it daily, first run it once by hand to confirm it works. Then create a ba
 | Program/script | Full path of `pythonw.exe` (run `where.exe pythonw` to find it) |
 | Add arguments | `-I "<full path of this folder>\wechat_sweep.py" --out "<full path of the output folder>"` |
 
-Scheduled runs have no window. If a run does not fully succeed, the reason is written to `sweep-error.txt` in this folder; the next successful run removes it.
+Scheduled runs have no window. If a run does not fully succeed, the reason is written to a text file starting with `sweep-error` in this folder; the next successful run of the same task removes it. Each set of arguments has its own file (with a code in its name), so tasks do not overwrite each other. To see which task a file belongs to, run the same command in a terminal; it prints the file name if it does not succeed. After changing a task's arguments, delete its old file yourself.
 
 ## Troubleshooting
 
@@ -113,7 +113,7 @@ Scheduled runs have no window. If a run does not fully succeed, the reason is wr
 | WeChat database not found | WeChat is not installed or never logged in; check `Documents\xwechat_files` exists, or pass `--data-dir` if it is elsewhere |
 | Key not found | WeChat must be open and logged in; run `setup.cmd` again |
 | Voice transcription fails | Follow "Speech-to-text" to install the packages, and run `python -I download_asr_model.py` once |
-| Daily export adds nothing new | Check for `sweep-error.txt` in this folder; it contains the reason |
+| Daily export adds nothing new | Check this folder for a text file starting with `sweep-error`; it contains the reason |
 | Images unavailable | WeChat images cannot be decrypted offline in general; known limitation |
 
 ## Tested on

@@ -22,8 +22,7 @@ class SweepCliTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
         self.data = self.temp / "xwechat_files"
-        self.error_file = self.temp / "sweep-error.txt"
-        patcher = mock.patch.object(wechat_sweep, "ERROR_FILE", self.error_file)
+        patcher = mock.patch.object(wechat_sweep, "ERROR_FILE", self.temp / "sweep-error.txt")
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -48,7 +47,7 @@ class SweepCliTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertNotIn("ModuleNotFoundError", done.stderr)
         self.assertIn("找不到微信帳號資料夾", done.stderr)
-        self.assertIn("找不到微信帳號資料夾", (app / "sweep-error.txt").read_text(encoding="utf-8"))
+        self.assertIn("找不到微信帳號資料夾", next(app.glob("sweep-error-*.txt")).read_text(encoding="utf-8"))
 
     def test_error_file_has_no_private_names_and_goes_away_after_success(self):
         fakes.make_account(self.data, "acct_private", ["哈囉"])
@@ -58,18 +57,45 @@ class SweepCliTest(unittest.TestCase):
                     mock.patch.object(wechat_reader.WeChatReader, "chats", side_effect=error), \
                     self.assertRaises(SystemExit):
                 self.run_main()
-            text = self.error_file.read_text(encoding="utf-8")
+            text = self.logs()[0].read_text(encoding="utf-8")
             self.assertNotIn("測試聯絡人", text)
             self.assertNotIn("acct_private", text)
         self.run_main()
-        self.assertFalse(self.error_file.exists())
+        self.assertEqual(self.logs(), [])
 
     def test_known_reason_is_kept(self):
         fakes.make_account(self.data, "acct", ["哈囉"])
         (self.data / "acct" / "db_storage" / "session" / "session.db").unlink()
         with self.assertRaises(SystemExit):
             self.run_main()
-        self.assertIn("找不到 session/session.db", self.error_file.read_text(encoding="utf-8"))
+        self.assertIn("找不到 session/session.db", self.logs()[0].read_text(encoding="utf-8"))
+
+    def logs(self):
+        return sorted(self.temp.glob("sweep-error*.txt"))
+
+    def two_accounts(self):
+        fakes.make_account(self.data, "acct_a", ["甲的訊息"], fakes.T0)
+        fakes.make_account(self.data, "acct_b", ["乙的訊息"], fakes.T0 + 999)
+
+    def test_success_of_one_job_keeps_the_error_of_another(self):
+        self.two_accounts()
+        broken = self.data / "acct_a" / "db_storage" / "message" / "message_1.db"
+        broken.touch()
+        with self.assertRaises(SystemExit):
+            self.run_main("--account", "acct_a")
+        self.run_main("--account", "acct_b")
+        self.assertEqual(len(self.logs()), 1)
+        self.assertIn("message_1.db", self.logs()[0].read_text(encoding="utf-8"))
+        broken.unlink()
+        self.run_main("--account", "acct_a")
+        self.assertEqual(self.logs(), [])
+
+    def test_bad_arguments_stay_recorded_when_another_job_succeeds(self):
+        self.two_accounts()
+        with self.assertRaises(SystemExit):
+            self.run_main("--acount", "acct_a")
+        self.run_main("--account", "acct_b")
+        self.assertIn("參數不對", self.logs()[0].read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

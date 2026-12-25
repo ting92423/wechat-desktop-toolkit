@@ -167,7 +167,7 @@ def _write_error(reason):
 def main(argv=None):
     """執行一次匯出。失敗時除了結束碼，也把原因留在 ERROR_FILE。"""
     try:
-        _run(argv)
+        problems = _run(argv)
     except SystemExit as exc:
         if exc.code:
             _write_error("指令的參數不對，請對照說明檢查。")
@@ -175,10 +175,14 @@ def main(argv=None):
     except Exception as exc:
         _write_error(_safe_reason(exc))
         sys.exit(f"匯出失敗：{exc}")
+    if problems:  # 能匯出的都匯出了，但仍有缺漏，不能當成正常完成
+        _write_error("\n".join(problems))
+        sys.exit(1)
     ERROR_FILE.unlink(missing_ok=True)
 
 
 def _run(argv):
+    """匯出一次，回傳還有哪些缺漏（不含私人資料）；沒有就是空清單。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="./微信匯出", help="Markdown 輸出資料夾")
     parser.add_argument("--voice", action="store_true", help="語音轉文字（較慢）")
@@ -196,6 +200,7 @@ def _run(argv):
             print(f"這個資料夾已有別的帳號（或分不出帳號）的匯出，這次改存到：{sweeper.out_dir}")
         stats = sweeper.sweep(voice=args.voice)
     print(f"更新 {stats['chats_updated']} 個聊天室，寫入 {stats['messages_written']} 則訊息。")
+    return [reader.incomplete] if reader.incomplete else []
 
 
 if __name__ == "__main__":

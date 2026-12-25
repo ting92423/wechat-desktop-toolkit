@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import heapq
 import json
+import re
 import sqlite3
 import sys
 from contextlib import ExitStack, contextmanager
@@ -40,6 +41,8 @@ class WeChatReader:
     def __init__(self, message_db, contact_db, session_db, media_db=None):
         self.account = None       # 帳號資料夾名稱，由 open_default 填
         self.sole_account = True  # 這台電腦上只有這一個帳號
+        self.incomplete = None    # 有訊息檔讀不到時的說明（不含私人資料，可寫進紀錄檔）
+        self.unread_media = []    # 讀不到的語音檔
         self.notices = []         # 該讓使用者知道的提醒，由命令列印到 stderr
         self._db = message_db
         self._media = media_db  # media_0.db，語音轉文字用；可為 None
@@ -167,7 +170,17 @@ class WeChatReader:
         if not rows:
             return {**blank, "error": "找不到該訊息"}
         import wechat_asr
-        return wechat_asr.transcribe_by_server_id(self._media, rows[0][0])
+        result = wechat_asr.transcribe_by_server_id(self._media, rows[0][0])
+        if result.get("error") and self.unread_media:
+            result["error"] += f"；語音也可能在 {'、'.join(self.unread_media)}，這個工具目前讀不到"
+        return result
+
+
+def _unread_files(folder):
+    """列出 message_1.db、media_1.db 這類第二個以後的檔；目前只讀 0 號檔。"""
+    found = [match for path in folder.glob("*.db")
+             if (match := re.fullmatch(r"(message|media)_([1-9]\d*)\.db", path.name))]
+    return [match[0] for match in sorted(found, key=lambda m: (m[1], int(m[2])))]
 
 
 @contextmanager
@@ -197,6 +210,14 @@ def open_default(account=None, data_dir=None):
         reader = WeChatReader(*databases, media)
         reader.account = account_dir.name
         reader.sole_account = len(accounts) == 1
+        unread = _unread_files(store / "message")
+        reader.unread_media = [name for name in unread if name.startswith("media_")]
+        messages = [name for name in unread if name.startswith("message_")]
+        if messages:
+            reader.incomplete = (
+                "微信把訊息分存在好幾個檔，這個工具目前只讀得到 message_0.db，"
+                f"讀不到 {'、'.join(messages)}。結果不完整，查不到不代表沒有這則訊息。")
+            reader.notices.append(reader.incomplete)
         if account is None and len(accounts) > 1:
             others = "、".join(path.name for path in accounts if path != account_dir)
             reader.notices.append(

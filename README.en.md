@@ -104,6 +104,8 @@ To run it daily, first run it once by hand to confirm it works. Then create a ba
 | Program/script | Full path of `pythonw.exe` (run `where.exe pythonw` to find it) |
 | Add arguments | `-I "<full path of this folder>\wechat_sweep.py" --out "<full path of the output folder>"` |
 
+**If you have more than one WeChat account, create one task per account** and add `--account <account folder name>` at the end of its arguments (run the `chats` command to see the account names on this computer). Run each task once by hand first, and schedule them at different times. Without `--account`, only the most recently used account at that moment is exported, and the error log notes how many accounts were left out.
+
 Scheduled runs have no window. If a run does not fully succeed, the reason is written to a text file starting with `sweep-error` in this folder; the next successful run of the same task removes it. Each set of arguments has its own file (with a code in its name), so tasks do not overwrite each other. To see which task a file belongs to, run the same command in a terminal; it prints the file name if it does not succeed. After changing a task's arguments, delete its old file yourself.
 
 ## Troubleshooting

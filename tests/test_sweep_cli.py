@@ -90,6 +90,17 @@ class SweepCliTest(unittest.TestCase):
         self.run_main("--account", "acct_a")
         self.assertEqual(self.logs(), [])
 
+    def test_other_accounts_left_out_are_recorded_without_names(self):
+        self.two_accounts()
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main()
+        self.assertEqual(stopped.exception.code, 1)
+        text = self.logs()[0].read_text(encoding="utf-8")
+        self.assertIn("還有 1 個微信帳號這次沒有匯出", text)
+        self.assertNotIn("acct_", text)
+        exported = "".join(p.read_text(encoding="utf-8") for p in (self.temp / "out").glob("*.md"))
+        self.assertIn("乙的訊息", exported)  # 最近使用的那個照樣匯出
+
     def test_bad_arguments_stay_recorded_when_another_job_succeeds(self):
         self.two_accounts()
         with self.assertRaises(SystemExit):

@@ -41,6 +41,7 @@ class WeChatReader:
     def __init__(self, message_db, contact_db, session_db, media_db=None):
         self.account = None       # 帳號資料夾名稱，由 open_default 填
         self.sole_account = True  # 這台電腦上只有這一個帳號
+        self.other_accounts = 0   # 沒指定帳號時，還有幾個帳號這次沒讀
         self.incomplete = None    # 有訊息檔讀不到時的說明（不含私人資料，可寫進紀錄檔）
         self.unread_media = []    # 讀不到的語音檔
         self.notices = []         # 該讓使用者知道的提醒，由命令列印到 stderr
@@ -227,6 +228,7 @@ def open_default(account=None, data_dir=None):
                 f"讀不到 {'、'.join(messages)}。結果不完整，查不到不代表沒有這則訊息。")
             reader.notices.append(reader.incomplete)
         if account is None and len(accounts) > 1:
+            reader.other_accounts = len(accounts) - 1
             others = "、".join(path.name for path in accounts if path != account_dir)
             reader.notices.append(
                 f"這台電腦有 {len(accounts)} 個微信帳號，這次讀的是最近使用的「{account_dir.name}」。"

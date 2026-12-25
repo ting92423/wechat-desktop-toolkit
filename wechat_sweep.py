@@ -293,6 +293,11 @@ def _run(args):
         problems.append(f"有 {stats['voices_given_up']} 則語音試了 {_VOICE_DAYS} 天都轉不出來，不再重試。")
     for problem in problems:
         print(problem)
+    if reader.other_accounts:  # 畫面上已列出名稱；紀錄檔只寫數量
+        problems.append(
+            f"還有 {reader.other_accounts} 個微信帳號這次沒有匯出，只匯出了最近使用的那一個。"
+            "請每個要匯出的帳號各排一個工作，引數加 --account <帳號資料夾名稱>；"
+            "只要匯出一個帳號，也請用 --account 指定它，就不會再提醒。")
     return ([reader.incomplete] if reader.incomplete else []) + problems
 
 
